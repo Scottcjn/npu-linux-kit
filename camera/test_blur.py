@@ -1,6 +1,7 @@
 import sys, time, os
 import numpy as np, cv2
-sys.path.insert(0, os.path.dirname(__file__) or ".")
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 import aie.iron as iron
 from blur_pipeline import blur
 
@@ -24,8 +25,8 @@ o = out_t.numpy().view(np.uint8).reshape(H, W, 4)
 
 sharp_var = float(img[H // 2, :, 0].astype(np.float32).var())
 blur_var = float(o[H // 2, :, 0].astype(np.float32).var())
-cv2.imwrite("/home/scott/npu-linux-kit/camera/blur_before.png", cv2.cvtColor(img, cv2.COLOR_RGBA2BGR))
-cv2.imwrite("/home/scott/npu-linux-kit/camera/blur_after.png", cv2.cvtColor(o, cv2.COLOR_RGBA2BGR))
+cv2.imwrite(os.path.join(HERE, "blur_before.png"), cv2.cvtColor(img, cv2.COLOR_RGBA2BGR))
+cv2.imwrite(os.path.join(HERE, "blur_after.png"), cv2.cvtColor(o, cv2.COLOR_RGBA2BGR))
 smoothed = "SMOOTHED ok" if blur_var < sharp_var * 0.8 else "NOT smoothed?"
 print(f"blur @720p: {dt*1e3:.2f} ms/frame -> {1/dt:.0f} FPS")
 print(f"row variance sharp={sharp_var:.0f} -> blurred={blur_var:.0f}  ({smoothed})")
