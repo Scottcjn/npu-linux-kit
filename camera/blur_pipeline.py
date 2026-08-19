@@ -304,6 +304,41 @@ def _edge_detect_ref(rgba_uint8, height, width):
     return _add_weighted_cv_ref(rgba_uint8, mask_rgba, 1, 1, 0)
 
 
+def _gaussian_blur3x3_ref(gray_uint8, height, width):
+    """Numpy equivalent of the on-device Gaussian blur stage in ``blur()``.
+
+    ``filter_kernel_buff`` holds ``[[256,512,256],[512,1024,512],[256,512,256]]``
+    (int16). Per the module docstring that's the unity-gain kernel
+    ``[[1,2,1],[2,4,2],[1,2,1]]`` (sum 16) left-shifted by 8 for fixed-point
+    precision, right-shifted back down by 12 total after the convolution --
+    the extra precision bits cancel out, so the net math is a plain weighted
+    mean with BORDER_REPLICATE, same border handling ``_filter2d_cv_ref``
+    uses for the (unrelated) Laplacian edge kernel above.
+    """
+    img = gray_uint8.reshape(height, width).astype(np.float32)
+    padded = np.pad(img, 1, mode="edge")
+    kernel = np.array([[1, 2, 1], [2, 4, 2], [1, 2, 1]], dtype=np.float32) / 16.0
+    out = np.zeros((height, width), dtype=np.float32)
+    for dy in range(3):
+        for dx in range(3):
+            out += kernel[dy, dx] * padded[dy : dy + height, dx : dx + width]
+    return np.clip(np.round(out), 0, 255).astype(np.uint8)
+
+
+def _blur_ref(rgba_uint8, height, width):
+    """End-to-end reference mirroring the ``blur()`` design's actual pipeline:
+    rgba2gray -> 3x3 Gaussian blur -> gray2rgba, combined via add_weighted
+    with alpha=1 (register value 16384 == Q14 unity gain, see the
+    "GAIN FIX" module docstring) and beta=0 (register value 0) -- unlike
+    edge_detect's highlighted-edges-over-original composite, the original
+    RGBA input is NOT blended back in; the output is the blur alone.
+    """
+    gray = _rgba2gray_ref(rgba_uint8, height, width)
+    blurred = _gaussian_blur3x3_ref(gray, height, width)
+    mask_rgba = _gray2rgba_ref(blurred)
+    return _add_weighted_cv_ref(mask_rgba, rgba_uint8, 1, 0, 0)
+
+
 # Matches the C++ test.cpp's ``epsilon = 2.0`` tolerance on
 # ``error_per_pixel = sum(abs(actual - golden)) / num_pixels``.
 _EPSILON = 2.0
@@ -317,10 +352,10 @@ def _run_and_verify(opts):
     b_t = iron.zeros(16 * 16, dtype=np.int32, device="npu")
     out_t = iron.zeros(tensor_size, dtype=np.int8, device="npu")
 
-    edge_detect(in_t, b_t, out_t, **_compile_kwargs(opts))
+    blur(in_t, b_t, out_t, **_compile_kwargs(opts))
 
     in_uint8 = in_np.view(np.uint8)
-    expected_uint8 = _edge_detect_ref(in_uint8, opts.height, opts.width)
+    expected_uint8 = _blur_ref(in_uint8, opts.height, opts.width)
     actual = out_t.numpy().view(np.uint8)
 
     n_diff = int(np.sum(actual != expected_uint8))
@@ -339,7 +374,7 @@ def _run_and_verify(opts):
 def main():
     opts = _make_argparser().parse_args()
     run_design_cli(
-        edge_detect,
+        blur,
         opts,
         compile_kwargs=_compile_kwargs,
         run_and_verify=_run_and_verify,
